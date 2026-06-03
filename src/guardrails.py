@@ -98,9 +98,9 @@ def check_medication_reconciliation(
         )
         return flags
 
-    # Normalize names for comparison
-    adm_names = {_normalize_drug(m) for m in admission_meds if m}
-    dc_names = {_normalize_drug(m) for m in discharge_meds if m}
+    # Normalize names for comparison — filter empty results from _normalize_drug
+    adm_names = {n for n in (_normalize_drug(m) for m in admission_meds if m) if n}
+    dc_names  = {n for n in (_normalize_drug(m) for m in discharge_meds  if m) if n}
 
     # Drugs stopped at discharge
     stopped = adm_names - dc_names
@@ -123,14 +123,36 @@ def check_medication_reconciliation(
 
 def _normalize_drug(drug_entry: Any) -> str:
     """Extract and normalize drug name from a string or dict."""
+    # Route/form prefixes to skip — not drug names
+    SKIP_PREFIXES = {
+        "inj", "inf", "tab", "cap", "syr", "infu", "injection",
+        "infusion", "tablet", "capsule", "syrup", "ointment", "drops",
+        "[missing:", "[missing", "missing", "missing:"
+    }
+    # Too short or non-alphabetic to be a real drug name
+    MIN_NAME_LEN = 3
+
     if isinstance(drug_entry, dict):
         name = drug_entry.get("name", drug_entry.get("drug", str(drug_entry)))
     else:
         name = str(drug_entry)
-    # Take first word (drug name), lowercase, strip punctuation
-    name = name.lower().strip()
-    name = re.split(r"[\s,\-\(]", name)[0]
-    return name
+
+    # Lowercase and tokenize
+    tokens = re.split(r"[\s,\-\(\[\]]", name.lower().strip())
+    tokens = [t.strip(".:;") for t in tokens if t.strip(".:;")]
+
+    # Find first token that is a real drug name (not a prefix/junk)
+    for token in tokens:
+        if token in SKIP_PREFIXES:
+            continue
+        if len(token) < MIN_NAME_LEN:
+            continue
+        if not re.search(r"[a-z]", token):
+            continue
+        return token
+
+    # Fallback: return empty string so it gets filtered out
+    return ""
 
 
 def _has_missing_marker(text: str) -> bool:
